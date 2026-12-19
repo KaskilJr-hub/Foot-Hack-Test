@@ -58,7 +58,11 @@ def lire(nom, url):
         else:
             req=urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=40) as r: raw=r.read()
-        return list(csv.DictReader(io.StringIO(raw.decode("latin-1"))))
+        try: texte = raw.decode("utf-8-sig")
+        except UnicodeDecodeError: texte = raw.decode("latin-1")
+        texte = texte.lstrip("\ufeff").replace("\xef\xbb\xbf", "")   # marque invisible (BOM) en début de fichier
+        lignes = list(csv.DictReader(io.StringIO(texte)))
+        return [{(k or "").strip(): v for k, v in r.items()} for r in lignes]
     except Exception as e:
         print("  absent:", nom, type(e).__name__); return []
 
@@ -265,6 +269,8 @@ def main():
     diag = dict(lignes=0, dans_ligues=0, dans_10_jours=0, equipes_inconnues=[], dates="")
     lignes_fx = lire("fixtures.csv", "https://www.football-data.co.uk/fixtures.csv")
     diag["lignes"] = len(lignes_fx); dates_vues = []
+    diag["colonnes"] = list(lignes_fx[0].keys())[:6] if lignes_fx else []
+    diag["codes"] = sorted({(r.get("Div") or "?").strip() for r in lignes_fx})[:12]
     for r in lignes_fx:
         lg = LIGUES.get((r.get("Div") or "").strip()); d = jour(r.get("Date","") or "")
         if d: dates_vues.append(d)
