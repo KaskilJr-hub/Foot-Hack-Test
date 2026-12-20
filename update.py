@@ -235,7 +235,13 @@ def suivi_calcul(matchs, today, predictions):
     agr = dict(jours=FENETRE, matchs=len(lignes), niveau_sur=par_niveau("sur"), niveau_70=par_niveau("70"), niveau_60=par_niveau("60"),
                risque=taux([dict(ok=x["risque"]["ok"]) for x in lignes if x["risque"]], "ok"), pari_conseille=taux(cons, "ok"), meilleur_choix=taux(lignes, "ok"),
                issue_1x2=taux(lignes, "issue_ok"), score_exact=taux(lignes, "score_ok"), score_dans_top3=taux(lignes, "score_top3"))
-    return dict(generated=today.strftime("%d/%m/%Y"), agregat=agr, matchs=lignes)
+    tous = [m for m in matchs if m[1] < today]
+    derniere = max((m[1] for m in tous), default=None)
+    par_ligue = {}
+    for m in tous:
+        if m[1] > par_ligue.get(m[0], dt.date.min): par_ligue[m[0]] = m[1]
+    return dict(generated=today.strftime("%d/%m/%Y"), derniere=derniere.isoformat() if derniere else "",
+                dernieres={NOMS.get(k, k): v.isoformat() for k, v in par_ligue.items()}, agregat=agr, matchs=lignes)
 
 def main():
     today = dt.date.today()
