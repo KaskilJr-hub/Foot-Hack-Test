@@ -195,37 +195,23 @@ def pronostiquer(t1, t2, ligue, moy, date=None):
     if j1 is not None and j2 is not None: p["repos"] = [j1, j2]; p["fatigue"] = [a1 < 1 or d1 > 1, a2 < 1 or d2 > 1]
     return p
 
-def suivi_calcul(matchs, today, predictions):
-    """Évalue les matchs finis des FENETRE derniers jours : pronostic figé si dispo, sinon recalculé sans fuite (forces avant la fenêtre)."""
-    ref = today - dt.timedelta(days=FENETRE)
-    eq0 = forces(matchs, ref)
-    par = {(t["lg"], t["nom"]): t for t in eq0}
-    lignes = []
-    for lg, d, h, a, gh, ga, r in matchs:
-        if not (ref <= d < today): continue
-        cle = "%s|%s|%s" % (d.isoformat(), h, a)
-        p = predictions.get(cle)
-        if p is None:
-            t1, t2 = par.get((lg, h)), par.get((lg, a))
-            if not (t1 and t2): continue
-            ligue = [t for t in eq0 if t["lg"] == lg]
-            p = pronostiquer(t1, t2, ligue, 0, d); p["retro"] = True
-        ch, ca = fl(r.get("HC")), fl(r.get("AC")); yh, ya = fl(r.get("HY")), fl(r.get("AY"))
-        sh, sa = fl(r.get("HST")), fl(r.get("AST"))
-        pari = p.get("pari") or p.get("meilleur")
-        fh_, fa_ = fl(r.get("HF")), fl(r.get("AF"))
-        ev = lambda mid: pronos.evaluer(mid, gh, ga, ch, ca, yh, ya, sh, sa, fh_, fa_)
-        ok = ev(pari["id"])
-        tiers = [dict(niveau=t["niveau"], nom=t["nom"], label=t["label"], p=t["p"], ok=ev(t["id"])) for t in p.get("tiers", [])]
-        rq = p.get("risque"); risque = dict(label=rq["label"], p=rq["p"], cote=rq["cote"], ok=ev(rq["id"])) if rq else None
-        issue = "W" if gh > ga else ("L" if gh < ga else "D")
-        sc = [[x[0], x[1]] for x in p.get("scores", [])]
-        lignes.append(dict(date=d.isoformat(), comp=NOMS.get(lg, lg), home=h, away=a, gh=int(gh), ga=int(ga),
-            stats=dict(tirs=[fl(r.get("HS")), fl(r.get("AS"))], cadres=[sh, sa], corners=[ch, ca], jaunes=[yh, ya], fautes=[fl(r.get("HF")), fl(r.get("AF"))]),
-            pari=pari["label"], p=pari["p"], conseille=bool(p.get("pari")), ok=ok, retro=bool(p.get("retro")),
-            issue_ok=(p["issue"] == issue), score_ok=([int(gh), int(ga)] in sc[:1]), score_top3=([int(gh), int(ga)] in sc),
-            prevu=sc[0] if sc else None, xg=[p["l1"], p["l2"]], tiers=tiers, risque=risque))
-    lignes.sort(key=lambda x: (x["date"], x["home"]), reverse=True)
+def fabriquer_ligne(lg, d, h, a, gh, ga, r, p):
+    ch, ca = fl(r.get("HC")), fl(r.get("AC")); yh, ya = fl(r.get("HY")), fl(r.get("AY"))
+    sh, sa = fl(r.get("HST")), fl(r.get("AST")); fh_, fa_ = fl(r.get("HF")), fl(r.get("AF"))
+    pari = p.get("pari") or p.get("meilleur")
+    ev = lambda mid: pronos.evaluer(mid, gh, ga, ch, ca, yh, ya, sh, sa, fh_, fa_)
+    tiers = [dict(niveau=t["niveau"], nom=t["nom"], label=t["label"], p=t["p"], ok=ev(t["id"])) for t in p.get("tiers", [])]
+    rq = p.get("risque"); risque = dict(label=rq["label"], p=rq["p"], cote=rq["cote"], ok=ev(rq["id"])) if rq else None
+    issue = "W" if gh > ga else ("L" if gh < ga else "D")
+    sc = [[x[0], x[1]] for x in p.get("scores", [])]
+    return dict(date=d.isoformat(), comp=NOMS.get(lg, lg), home=h, away=a, gh=int(gh), ga=int(ga),
+        stats=dict(tirs=[fl(r.get("HS")), fl(r.get("AS"))], cadres=[sh, sa], corners=[ch, ca], jaunes=[yh, ya], fautes=[fh_, fa_]),
+        pari=pari["label"], p=pari["p"], conseille=bool(p.get("pari")), ok=ev(pari["id"]), retro=bool(p.get("retro")),
+        issue_ok=(p["issue"] == issue), score_ok=([int(gh), int(ga)] in sc[:1]), score_top3=([int(gh), int(ga)] in sc),
+        prevu=sc[0] if sc else None, xg=[p["l1"], p["l2"]], tiers=tiers, risque=risque)
+
+def agreger(lignes, today, matchs=()):
+    lignes = sorted(lignes, key=lambda x: (x["date"], x["home"]), reverse=True)
     def taux(L, k):
         L = [x for x in L if x[k] is not None]
         return dict(n=len(L), ok=sum(1 for x in L if x[k]), pct=round(100*sum(1 for x in L if x[k])/len(L), 1) if L else None)
@@ -235,13 +221,49 @@ def suivi_calcul(matchs, today, predictions):
     agr = dict(jours=FENETRE, matchs=len(lignes), niveau_sur=par_niveau("sur"), niveau_70=par_niveau("70"), niveau_60=par_niveau("60"),
                risque=taux([dict(ok=x["risque"]["ok"]) for x in lignes if x["risque"]], "ok"), pari_conseille=taux(cons, "ok"), meilleur_choix=taux(lignes, "ok"),
                issue_1x2=taux(lignes, "issue_ok"), score_exact=taux(lignes, "score_ok"), score_dans_top3=taux(lignes, "score_top3"))
-    tous = [m for m in matchs if m[1] < today]
+    tous = [m for m in matchs if m[1] <= today]
     derniere = max((m[1] for m in tous), default=None)
     par_ligue = {}
     for m in tous:
         if m[1] > par_ligue.get(m[0], dt.date.min): par_ligue[m[0]] = m[1]
     return dict(generated=today.strftime("%d/%m/%Y"), derniere=derniere.isoformat() if derniere else "",
                 dernieres={NOMS.get(k, k): v.isoformat() for k, v in par_ligue.items()}, agregat=agr, matchs=lignes)
+
+def suivi_calcul(matchs, today, predictions):
+    """Évalue les matchs finis des FENETRE derniers jours : pronostic figé si dispo, sinon recalculé sans fuite (forces avant la fenêtre)."""
+    ref = today - dt.timedelta(days=FENETRE)
+    eq0 = forces(matchs, ref)
+    par = {(t["lg"], t["nom"]): t for t in eq0}
+    lignes = []
+    for lg, d, h, a, gh, ga, r in matchs:
+        if not (ref <= d <= today): continue
+        cle = "%s|%s|%s" % (d.isoformat(), h, a)
+        p = predictions.get(cle)
+        if p is None:
+            t1, t2 = par.get((lg, h)), par.get((lg, a))
+            if not (t1 and t2): continue
+            ligue = [t for t in eq0 if t["lg"] == lg]
+            p = pronostiquer(t1, t2, ligue, 0, d); p["retro"] = True
+        lignes.append(fabriquer_ligne(lg, d, h, a, gh, ga, r, p))
+    return agreger(lignes, today, matchs)
+
+# --- scores rapides (football-data.org) : résultats quelques minutes après le match, sans stats détaillées ---
+COMPS_FD = {"PL": "ENG", "PD": "ESP", "SA": "ITA", "BL1": "GER", "FL1": "FRA", "PPL": "POR", "DED": "NED", "ELC": "ENG2", "BSA": "BRA"}
+
+def charger_rapides():
+    try: return json.load(open("rapides.json", encoding="utf-8"))
+    except Exception: return []
+
+def fusion_rapides(matchs):
+    """ajoute aux matchs du CSV les scores rapides que le CSV n'a pas encore."""
+    connus = {(m[0], m[2], m[3], m[1]) for m in matchs}
+    n = 0
+    for x in charger_rapides():
+        d = dt.date.fromisoformat(x["date"])
+        if any((x["lg"], x["home"], x["away"], d + dt.timedelta(days=k)) in connus for k in (-1, 0, 1)): continue
+        matchs.append((x["lg"], d, x["home"], x["away"], x["gh"], x["ga"], {})); n += 1
+    if n: print("  scores rapides ajoutés :", n)
+    return matchs
 
 def main():
     today = dt.date.today()
@@ -356,8 +378,9 @@ def main():
                 f["analyse"] = an
                 if fort: f["pressure"] = max(f.get("pressure", 0.15), 0.35); f["why"] = f.get("why") or "enjeu fort"
         cle = "%s|%s|%s" % (f["date"], nom_de[f["home"]], nom_de[f["away"]])
-        if cle not in predictions: predictions[cle] = dict(f["pick"], fige=today.isoformat())
+        if cle not in predictions: predictions[cle] = dict(f["pick"], fige=today.isoformat(), lg=t1["league"])
     predictions = {k: v for k, v in predictions.items() if k[:10] >= (today - dt.timedelta(days=60)).isoformat()}
+    matchs = fusion_rapides(matchs)
     suivi = suivi_calcul(matchs, today, predictions)
     with open("predictions.json", "w", encoding="utf-8") as fp: json.dump(predictions, fp, ensure_ascii=False, separators=(",", ":"))
     with open("suivi.json", "w", encoding="utf-8") as fp: json.dump(suivi, fp, ensure_ascii=False, separators=(",", ":"))
